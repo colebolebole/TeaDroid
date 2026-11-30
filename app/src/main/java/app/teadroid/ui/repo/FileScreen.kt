@@ -55,6 +55,8 @@ import app.teadroid.ui.common.EmptyState
 import app.teadroid.ui.common.ErrorState
 import app.teadroid.ui.common.LoadingBox
 import app.teadroid.ui.common.Markdown
+import app.teadroid.ui.common.PullableCenter
+import app.teadroid.ui.common.RefreshBox
 import app.teadroid.ui.common.Single
 import app.teadroid.ui.common.formatBytes
 import app.teadroid.ui.common.navViewModel
@@ -143,12 +145,12 @@ fun FileScreen(nav: NavController) {
             )
         },
     ) { pad ->
-        Box(Modifier.padding(pad).fillMaxSize()) {
+        RefreshBox(vm.file.loading && content != null, vm.file::load, Modifier.padding(pad)) {
             when {
-                content == null && vm.file.error != null -> ErrorState(vm.file.error ?: "", vm.file::load)
-                content == null -> LoadingBox()
+                content == null && vm.file.error != null -> PullableCenter { ErrorState(vm.file.error ?: "", vm.file::load) }
+                content == null -> PullableCenter { LoadingBox() }
                 else -> when (content.kind) {
-                    FileKind.Image -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+                    FileKind.Image -> PullableCenter(Modifier.padding(16.dp)) {
                         AsyncImage(
                             model = Graph.api.rawUrl(vm.owner, vm.repo, vm.path, vm.ref),
                             contentDescription = vm.name,
@@ -156,14 +158,18 @@ fun FileScreen(nav: NavController) {
                             contentScale = ContentScale.Fit,
                         )
                     }
-                    FileKind.Binary -> EmptyState(
-                        Icons.Outlined.InsertDriveFile, "Binary file",
-                        subtitle = "${formatBytes(content.entry.size)} · open it in the browser to download.",
-                    )
-                    FileKind.TooLarge -> EmptyState(
-                        Icons.Outlined.InsertDriveFile, "File is too large to preview",
-                        subtitle = "${formatBytes(content.entry.size)} · open it in the browser instead.",
-                    )
+                    FileKind.Binary -> PullableCenter {
+                        EmptyState(
+                            Icons.Outlined.InsertDriveFile, "Binary file",
+                            subtitle = "${formatBytes(content.entry.size)} · open it in the browser to download.",
+                        )
+                    }
+                    FileKind.TooLarge -> PullableCenter {
+                        EmptyState(
+                            Icons.Outlined.InsertDriveFile, "File is too large to preview",
+                            subtitle = "${formatBytes(content.entry.size)} · open it in the browser instead.",
+                        )
+                    }
                     FileKind.Text -> {
                         val text = content.text.orEmpty()
                         if (isMarkdown && rendered) {

@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -56,6 +57,8 @@ import app.teadroid.data.UserSettings
 import app.teadroid.ui.common.CookieAvatar
 import app.teadroid.ui.common.ErrorState
 import app.teadroid.ui.common.LoadingBox
+import app.teadroid.ui.common.PullableCenter
+import app.teadroid.ui.common.RefreshBox
 import app.teadroid.ui.common.Single
 import app.teadroid.ui.common.navViewModel
 import kotlinx.coroutines.CancellationException
@@ -81,8 +84,30 @@ class EditProfileVM(app: Application) : AndroidViewModel(app) {
     var message by mutableStateOf<String?>(null)
     private var filled = false
 
+    var refreshing by mutableStateOf(false)
+        private set
+
     init {
         settings.start()
+    }
+
+    /** Pull-to-refresh: reloads the server's copy and resets the form to it. */
+    fun refresh() {
+        viewModelScope.launch {
+            refreshing = true
+            try {
+                val s = api.userSettings()
+                filled = false
+                fillFrom(s)
+                avatarUrl = api.me().avatarUrl
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message = e.message ?: "Couldn't refresh"
+            } finally {
+                refreshing = false
+            }
+        }
     }
 
     /** Copies loaded settings into the form once (cached value first, the network refresh must not clobber edits). */
@@ -218,11 +243,11 @@ fun EditProfileScreen(nav: NavController) {
             }
         },
     ) { pad ->
-        when {
-            loaded == null && vm.settings.error != null -> ErrorState(vm.settings.error ?: "", vm.settings::load, Modifier.padding(pad))
-            loaded == null -> LoadingBox(Modifier.padding(pad))
+        RefreshBox(vm.refreshing, vm::refresh, Modifier.padding(pad)) { when {
+            loaded == null && vm.settings.error != null -> PullableCenter { ErrorState(vm.settings.error ?: "", vm.settings::load) }
+            loaded == null -> PullableCenter { LoadingBox() }
             else -> Column(
-                Modifier.padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Row(
@@ -270,7 +295,7 @@ fun EditProfileScreen(nav: NavController) {
                 ToggleRow("Hide activity", "Keep your activity feed private", vm.hideActivity) { vm.hideActivity = it }
                 Column(Modifier.padding(bottom = 72.dp)) {}
             }
-        }
+        } }
     }
 }
 

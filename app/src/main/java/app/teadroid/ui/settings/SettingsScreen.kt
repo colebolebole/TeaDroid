@@ -3,6 +3,7 @@ package app.teadroid.ui.settings
 import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -31,6 +32,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavController
 import app.teadroid.data.Graph
+import app.teadroid.data.UpdateState
+import app.teadroid.ui.common.RefreshBox
 import app.teadroid.ui.common.SectionHeader
 import app.teadroid.ui.common.SegmentCard
 import app.teadroid.ui.common.Single
@@ -39,6 +42,11 @@ import app.teadroid.ui.common.segmentShape
 
 class SettingsVM : ViewModel() {
     val version = Single(viewModelScope) { Graph.api.version() }
+
+    fun refresh() {
+        version.load()
+        Graph.updater.checkAsync(force = true)
+    }
 }
 
 @Composable
@@ -60,8 +68,8 @@ fun SettingsScreen(nav: NavController) {
             )
         },
     ) { pad ->
-        Column(
-            Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        RefreshBox(vm.version.loading || Graph.updater.state is UpdateState.Checking, vm::refresh, Modifier.padding(pad)) { Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             SectionHeader("Appearance")
@@ -127,6 +135,6 @@ fun SettingsScreen(nav: NavController) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        }
+        } }
     }
 }

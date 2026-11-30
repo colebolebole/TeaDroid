@@ -68,6 +68,7 @@ import app.teadroid.ui.common.LabelChip
 import app.teadroid.ui.common.LoadingBox
 import app.teadroid.ui.common.Markdown
 import app.teadroid.ui.common.MetaText
+import app.teadroid.ui.common.PullableCenter
 import app.teadroid.ui.common.RefreshBox
 import app.teadroid.ui.common.SegmentCard
 import app.teadroid.ui.common.Single
@@ -158,8 +159,8 @@ fun IssueScreen(nav: NavController) {
     ) { pad ->
         RefreshBox(vm.bundle.loading && data != null, vm.bundle::load, Modifier.padding(pad)) {
             when {
-                data == null && vm.bundle.error != null -> ErrorState(vm.bundle.error ?: "", vm.bundle::load)
-                data == null -> LoadingBox()
+                data == null && vm.bundle.error != null -> PullableCenter { ErrorState(vm.bundle.error ?: "", vm.bundle::load) }
+                data == null -> PullableCenter { LoadingBox() }
                 else -> {
                     val issue = data.issue
                     val pull = data.pull

@@ -22,7 +22,7 @@
 - **Inbox** for notifications, with mark as read
 - **Profiles**: edit your name, bio, location, website and photo; see followers and following, and follow people
 - **In-app updates** from GitHub Releases: check, download and install without leaving the app
-- **Fast loading**: screens show cached data instantly, then refresh in the background
+- **Fast loading**: screens show cached data instantly, then refresh in the background; pull down to refresh any screen
 - **Material 3 Expressive** UI with dynamic color and light, dark or system themes
 
 Your token is stored encrypted with an Android Keystore key. TeaDroid talks only to the server you enter, plus GitHub when checking for app updates (no account data is sent there).

@@ -3,6 +3,7 @@ package app.teadroid.ui.issue
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -38,6 +39,7 @@ import androidx.navigation.NavController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import app.teadroid.data.Graph
+import app.teadroid.ui.common.RefreshBox
 import app.teadroid.ui.common.Single
 import app.teadroid.ui.common.navViewModel
 import app.teadroid.ui.nav.Routes
@@ -106,8 +108,8 @@ fun NewIssueScreen(nav: NavController) {
             }
         },
     ) { pad ->
-        Column(
-            Modifier.padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        RefreshBox(vm.labels.loading && vm.labels.value != null, vm.labels::load, Modifier.padding(pad)) { Column(
+            Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text("${vm.owner}/${vm.repo}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -141,6 +143,6 @@ fun NewIssueScreen(nav: NavController) {
             }
             vm.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             androidx.compose.foundation.layout.Spacer(Modifier.padding(bottom = 72.dp))
-        }
+        } }
     }
 }
