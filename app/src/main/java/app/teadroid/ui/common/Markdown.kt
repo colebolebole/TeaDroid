@@ -1,6 +1,9 @@
 package app.teadroid.ui.common
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -42,14 +45,14 @@ import coil3.compose.AsyncImage
 
 // ---------------------------------------------------------------- model
 
-private sealed interface Md {
+internal sealed interface Md {
     data class Heading(val level: Int, val text: String) : Md
     data class Para(val text: String) : Md
     data class Code(val code: String) : Md
     data class Quote(val text: String) : Md
     data class Item(val indent: Int, val marker: String, val task: Boolean?, val text: String) : Md
     data object Rule : Md
-    data class Images(val urls: List<Pair<String, String>>) : Md // alt to url
+    data class Images(val items: List<MdImage>) : Md
     data class Table(val rows: List<List<String>>) : Md
 }
 
@@ -65,19 +68,69 @@ private val htmlCommentRe = Regex("""<!--.*?-->""", RegexOption.DOT_MATCHES_ALL)
 private val htmlTagRe = Regex("""</?[a-zA-Z][^>]*>""")
 private val brRe = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
 
-private fun imagesOf(line: String): List<Pair<String, String>> {
-    val out = mutableListOf<Pair<Int, Pair<String, String>>>()
-    mdImageRe.findAll(line).forEach { out += it.range.first to (it.groupValues[1] to it.groupValues[2]) }
-    htmlImageRe.findAll(line).forEach {
-        val alt = htmlAltRe.find(it.value)?.groupValues?.get(1).orEmpty()
-        out += it.range.first to (alt to it.groupValues[1])
+// [![alt](img)](href) and <a href="..."><img ...></a>
+private val mdLinkedImageRe = Regex("""\[\s*!\[([^\]]*)]\(\s*<?([^)\s>]+)>?[^)]*\)\s*]\(\s*<?([^)\s>]+)>?[^)]*\)""")
+private val htmlLinkedImageRe = Regex("""<a\b[^>]*?\bhref\s*=\s*["']([^"']+)["'][^>]*>\s*(<img\b[^>]*>)\s*</a>""", RegexOption.IGNORE_CASE)
+private val htmlSrcRe = Regex("""\bsrc\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+private val htmlWidthRe = Regex("""\bwidth\s*=\s*["']?(\d+)["']?(?=[\s/>])""", RegexOption.IGNORE_CASE)
+private val htmlHeightRe = Regex("""\bheight\s*=\s*["']?(\d+)["']?(?=[\s/>])""", RegexOption.IGNORE_CASE)
+
+/** An image found in Markdown/HTML, with its optional link target and requested size (px). */
+internal data class MdImage(
+    val alt: String,
+    val url: String,
+    val href: String? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+)
+
+private fun parseImgTag(tag: String, href: String?): MdImage? {
+    val src = htmlSrcRe.find(tag)?.groupValues?.get(1) ?: return null
+    return MdImage(
+        alt = htmlAltRe.find(tag)?.groupValues?.get(1).orEmpty(),
+        url = src,
+        href = href,
+        width = htmlWidthRe.find(tag)?.groupValues?.get(1)?.toIntOrNull(),
+        height = htmlHeightRe.find(tag)?.groupValues?.get(1)?.toIntOrNull(),
+    )
+}
+
+private fun imagesOf(line: String): List<MdImage> {
+    val found = mutableListOf<Pair<IntRange, MdImage>>()
+    fun overlaps(r: IntRange) = found.any { it.first.first <= r.last && r.first <= it.first.last }
+    mdLinkedImageRe.findAll(line).forEach {
+        found += it.range to MdImage(it.groupValues[1], it.groupValues[2], it.groupValues[3])
     }
-    return out.sortedBy { it.first }.map { it.second }
+    htmlLinkedImageRe.findAll(line).forEach { m ->
+        parseImgTag(m.groupValues[2], m.groupValues[1])?.let { found += m.range to it }
+    }
+    mdImageRe.findAll(line).forEach { m ->
+        if (!overlaps(m.range)) found += m.range to MdImage(m.groupValues[1], m.groupValues[2])
+    }
+    htmlImageRe.findAll(line).forEach { m ->
+        if (!overlaps(m.range)) parseImgTag(m.value, null)?.let { found += m.range to it }
+    }
+    return found.sortedBy { it.first.first }.map { it.second }
+}
+
+private val badgeHints = listOf(
+    "badge", "shields.io", "badgen", "forthebadge", "codecov.io", "coveralls", "travis-ci", "circleci.com",
+    "codacy", "codeclimate", "snyk.io", "visitor-count", "komarev.com", "hits.", "profile-views", "/workflows/",
+)
+
+/** Small status badges (build, version, license...) should sit inline at text height, not full size. */
+internal fun isBadge(img: MdImage): Boolean {
+    val u = img.url.lowercase()
+    if (badgeHints.any { u.contains(it) }) return true
+    val h = img.height
+    return h != null && h <= 40
 }
 
 /** True if, after removing images, link wrappers and tags, nothing meaningful is left. */
 private fun isImageOnly(line: String): Boolean {
     var s = line
+    s = mdLinkedImageRe.replace(s, "")
+    s = htmlLinkedImageRe.replace(s, "")
     s = mdImageRe.replace(s, "")
     s = htmlImageRe.replace(s, "")
     s = htmlTagRe.replace(s, "")
@@ -85,7 +138,7 @@ private fun isImageOnly(line: String): Boolean {
     return s.isBlank()
 }
 
-private fun parseMarkdown(source: String): List<Md> {
+internal fun parseMarkdown(source: String): List<Md> {
     val lines = htmlCommentRe.replace(source.replace("\r\n", "\n"), "").split('\n')
     val out = mutableListOf<Md>()
     var i = 0
@@ -94,9 +147,12 @@ private fun parseMarkdown(source: String): List<Md> {
         if (para.isNotBlank()) out += Md.Para(para.toString().trim('\n'))
         para.clear()
     }
+    var prevImages = false
     while (i < lines.size) {
         val line = lines[i]
         val trimmed = line.trim()
+        val wasImages = prevImages
+        prevImages = false
         when {
             trimmed.startsWith("```") || trimmed.startsWith("~~~") -> {
                 flushPara()
@@ -147,11 +203,18 @@ private fun parseMarkdown(source: String): List<Md> {
             }
             imagesOf(line).isNotEmpty() && isImageOnly(line) -> {
                 flushPara()
-                out += Md.Images(imagesOf(line))
+                val images = imagesOf(line)
+                val last = out.lastOrNull()
+                // Consecutive image lines (e.g. a block of badges) flow together like in a browser.
+                if (wasImages && last is Md.Images) out[out.lastIndex] = Md.Images(last.items + images)
+                else out += Md.Images(images)
+                prevImages = true
             }
             else -> {
                 val cleaned = htmlTagRe.replace(brRe.replace(line, "\n"), "")
-                if (cleaned.isBlank() && line.isNotBlank()) { /* pure HTML wrapper line */ } else {
+                if (cleaned.isBlank() && line.isNotBlank()) {
+                    prevImages = wasImages // a bare <p>/</p>/<div> wrapper line doesn't break an image run
+                } else {
                     para.appendLine(cleaned)
                 }
             }
@@ -210,7 +273,11 @@ private fun AnnotatedString.Builder.inline(s: String, st: InlineStyle, resolve: 
             }
             c == '!' && s.startsWith("![", i) -> {
                 val m = mdImageRe.matchAt(s, i)
-                if (m != null) { append(m.groupValues[1].ifBlank { "image" }); i += m.value.length } else { append(c); i++ }
+                if (m != null) {
+                    // Inline badges are dropped (they'd show as noisy alt text); other images fall back to their alt text.
+                    if (!isBadge(MdImage(m.groupValues[1], m.groupValues[2]))) append(m.groupValues[1].ifBlank { "image" })
+                    i += m.value.length
+                } else { append(c); i++ }
             }
             c == '[' -> {
                 val close = findClosingBracket(s, i)
@@ -329,14 +396,7 @@ fun Markdown(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    block.urls.forEach { (alt, url) ->
-                        AsyncImage(
-                            model = resolveUrl(url),
-                            contentDescription = alt,
-                            modifier = Modifier.heightIn(max = 240.dp).clip(RoundedCornerShape(8.dp)),
-                            contentScale = ContentScale.Fit,
-                        )
-                    }
+                    block.items.forEach { img -> MdImageView(img, resolveUrl) }
                 }
                 is Md.Table -> Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -365,4 +425,25 @@ fun Markdown(
             }
         }
     }
+}
+
+/** One image in an image block: badges sit inline at text height; others honour width/height attributes. */
+@Composable
+private fun MdImageView(img: MdImage, resolveUrl: (String) -> String) {
+    val uriHandler = LocalUriHandler.current
+    val badge = isBadge(img)
+    val size = when {
+        badge -> Modifier.height((img.height ?: 20).coerceIn(14, 28).dp)
+        img.width != null -> Modifier.widthIn(max = img.width.dp).heightIn(max = 400.dp)
+        else -> Modifier.heightIn(max = 320.dp)
+    }
+    val click = if (img.href != null) {
+        Modifier.clickable { runCatching { uriHandler.openUri(resolveUrl(img.href)) } }
+    } else Modifier
+    AsyncImage(
+        model = resolveUrl(img.url),
+        contentDescription = img.alt,
+        modifier = size.clip(RoundedCornerShape(if (badge) 4.dp else 8.dp)).then(click),
+        contentScale = ContentScale.Fit,
+    )
 }
