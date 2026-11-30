@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavController
 import app.teadroid.data.Graph
 import app.teadroid.ui.common.navViewModel
+import app.teadroid.ui.settings.UpdatePrompt
 import app.teadroid.ui.user.UserScreen
 
 enum class MainTab(val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
@@ -51,7 +52,15 @@ fun MainScreen(nav: NavController) {
     val issues = navViewModel { IssuesVM() }
     val inbox = navViewModel { InboxVM() }
 
-    LaunchedEffect(Unit) { inbox.refreshUnread() }
+    // Warm every tab in parallel right away (cached data paints first), so switching tabs is instant.
+    LaunchedEffect(Unit) {
+        home.ensureLoaded()
+        repos.current.ensureLoaded()
+        issues.list.ensureLoaded()
+        inbox.list.ensureLoaded()
+        inbox.refreshUnread()
+    }
+    UpdatePrompt()
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),

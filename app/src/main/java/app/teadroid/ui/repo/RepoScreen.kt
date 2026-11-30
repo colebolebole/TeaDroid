@@ -102,7 +102,8 @@ import app.teadroid.ui.common.segmentShape
 import app.teadroid.ui.common.timeAgo
 import app.teadroid.ui.nav.Routes
 
-data class DirListing(val entries: List<ContentEntry>, val readmeName: String?, val readme: String?)
+/** The README shown under a directory listing; [name] is null when the directory has none. */
+data class ReadmeData(val name: String?, val text: String?)
 
 class RepoVM(h: SavedStateHandle) : ViewModel() {
     val owner: String = h.get<String>("owner").orEmpty()
@@ -123,7 +124,16 @@ class RepoVM(h: SavedStateHandle) : ViewModel() {
     var issueClosed by mutableStateOf(false)
     var pullClosed by mutableStateOf(false)
 
-    val dir = Single(viewModelScope) { loadDir() }
+    // The listing and the README load independently so the file list never waits on the README.
+    private var readmeTarget: ContentEntry? = null
+    val dir = Single<List<ContentEntry>>(viewModelScope, onValue = ::onListing) {
+        api.listDir(owner, name, path, ref).sortedWith(compareBy({ !it.isDir }, { it.name.lowercase() }))
+    }
+    val readme = Single(viewModelScope) {
+        val target = readmeTarget
+        if (target == null) ReadmeData(null, null)
+        else ReadmeData(target.name, runCatching { api.rawText(owner, name, target.path, ref) }.getOrNull())
+    }
     val branches = Single(viewModelScope) { api.branches(owner, name) }
     val issues = Paged(viewModelScope) { p, l -> api.repoIssues(owner, name, if (issueClosed) "closed" else "open", p, l) }
     val pulls = Paged(viewModelScope) { p, l -> api.repoPulls(owner, name, if (pullClosed) "closed" else "open", p, l) }
@@ -133,24 +143,30 @@ class RepoVM(h: SavedStateHandle) : ViewModel() {
     val currentRef: String get() = ref ?: repo.value?.defaultBranch.orEmpty()
 
     init {
-        repo.load()
-        dir.load()
+        // All three requests start immediately and in parallel; cached data paints first.
+        repo.start()
+        dir.start()
         viewModelScope.launch { runCatching { starred = api.isStarred(owner, name) } }
     }
 
-    private suspend fun loadDir(): DirListing {
-        val entries = api.listDir(owner, name, path, ref)
-            .sortedWith(compareBy({ !it.isDir }, { it.name.lowercase() }))
-        val readme = entries.firstOrNull { !it.isDir && it.name.lowercase().let { n -> n == "readme" || n.startsWith("readme.") } }
-        val text = readme?.let {
-            runCatching { String(api.rawBytes(owner, name, it.path, ref), Charsets.UTF_8) }.getOrNull()
-        }
-        return DirListing(entries, readme?.name, text)
+    private fun onListing(entries: List<ContentEntry>) {
+        val found = entries.firstOrNull { !it.isDir && it.name.lowercase().let { n -> n == "readme" || n.startsWith("readme.") } }
+        // Skip if we already have this exact README (cache hit followed by the network refresh).
+        if (found?.sha == readmeTarget?.sha && readmeTarget?.path == found?.path && readme.value != null) return
+        readmeTarget = found
+        readme.start()
+    }
+
+    private fun resetListing() {
+        readmeTarget = null
+        readme.set(null)
+        dir.set(null)
+        dir.start()
     }
 
     fun openDir(newPath: String) {
         path = newPath
-        dir.load()
+        resetListing()
     }
 
     /** Returns true if it navigated up a directory. */
@@ -163,7 +179,7 @@ class RepoVM(h: SavedStateHandle) : ViewModel() {
     fun selectBranch(branch: String) {
         ref = branch
         path = ""
-        dir.load()
+        resetListing()
         commits.refresh()
     }
 
@@ -363,11 +379,11 @@ private fun LazyListScope.codeItems(vm: RepoVM, nav: NavController) {
     when {
         listing == null && vm.dir.error != null -> item { ErrorState(vm.dir.error ?: "", vm.dir::load) }
         listing == null -> item { LoadingBox() }
-        listing.entries.isEmpty() -> item {
+        listing.isEmpty() -> item {
             app.teadroid.ui.common.EmptyState(Icons.Outlined.Folder, "Nothing here yet")
         }
         else -> {
-            val shown = if (vm.path.isNotEmpty()) listOf<ContentEntry?>(null) + listing.entries else listing.entries
+            val shown = if (vm.path.isNotEmpty()) listOf<ContentEntry?>(null) + listing else listing
             shown.forEachIndexed { i, entry ->
                 item {
                     val shape = segmentShape(i, shown.size)
@@ -383,14 +399,15 @@ private fun LazyListScope.codeItems(vm: RepoVM, nav: NavController) {
                     }
                 }
             }
-            val readme = listing.readme
+            val readmeData = vm.readme.value
+            val readme = readmeData?.text
             if (readme != null) {
                 item {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                         SegmentCard(shape = segmentShape(0, 1)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Icon(Icons.Outlined.Description, null, tint = MaterialTheme.colorScheme.primary)
-                                Text(listing.readmeName.orEmpty(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Text(readmeData.name.orEmpty(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             }
                             Column(Modifier.padding(top = 12.dp)) {
                                 val ref = vm.currentRef

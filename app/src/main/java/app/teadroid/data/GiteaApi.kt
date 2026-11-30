@@ -5,6 +5,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
+import java.io.File
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
@@ -36,7 +40,7 @@ private typealias Query = List<Pair<String, String>>
  * Auth: `Authorization: token <PAT>` (added by an interceptor for requests to the configured host,
  * which also covers avatar/image loads through Coil).
  */
-class GiteaApi(private val session: SessionStore) {
+class GiteaApi(private val session: SessionStore, cacheDir: File) {
 
     val json = Json {
         ignoreUnknownKeys = true
@@ -46,9 +50,16 @@ class GiteaApi(private val session: SessionStore) {
         encodeDefaults = true
     }
 
+    private val cache = ApiCache(cacheDir)
+
+    fun clearCache() = cache.clear()
+
     val http: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
+        // Allow many parallel requests to the same server so tabs prefetch together over HTTP/2.
+        .dispatcher(Dispatcher().apply { maxRequestsPerHost = 16; maxRequests = 64 })
+        .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
         .addInterceptor(Interceptor { chain ->
             val req = chain.request()
             val server = session.serverUrl.toHttpUrlOrNull()
@@ -109,15 +120,34 @@ class GiteaApi(private val session: SessionStore) {
         }
     }
 
+    /**
+     * GET with a stale-while-revalidate cache. Normally hits the network and stores the body;
+     * under [CacheOnly] it answers from the cache or throws [CacheMiss].
+     */
+    private suspend fun <T> cachedGet(path: String, query: Query = emptyList(), parse: (String, Int?) -> T): T {
+        val url = buildUrl(path, query, session.serverUrl).toString()
+        val key = "${session.serverUrl}|${session.username}|$url"
+        if (currentCoroutineContext()[CacheOnly] != null) {
+            return withContext(Dispatchers.IO) {
+                val e = cache.get(key) ?: throw CacheMiss()
+                parse(e.body, e.total)
+            }
+        }
+        return request("GET", path, query) { r ->
+            val body = r.body.string()
+            val total = r.header("X-Total-Count")?.toIntOrNull()
+            val parsed = parse(body, total)
+            cache.put(key, body, total)
+            parsed
+        }
+    }
+
     private suspend fun <T> getOne(path: String, ser: KSerializer<T>, query: Query = emptyList()): T =
-        request("GET", path, query) { json.decodeFromString(ser, it.body.string()) }
+        cachedGet(path, query) { body, _ -> json.decodeFromString(ser, body) }
 
     private suspend fun <T> getList(path: String, ser: KSerializer<T>, query: Query = emptyList()): ListResult<T> =
-        request("GET", path, query) {
-            ListResult(
-                json.decodeFromString(ListSerializer(ser), it.body.string()),
-                it.header("X-Total-Count")?.toIntOrNull(),
-            )
+        cachedGet(path, query) { body, total ->
+            ListResult(json.decodeFromString(ListSerializer(ser), body), total)
         }
 
     private suspend fun send(method: String, path: String, body: String? = null, query: Query = emptyList()) {
@@ -150,6 +180,37 @@ class GiteaApi(private val session: SessionStore) {
     suspend fun user(name: String): User = getOne("users/$name", User.serializer())
     suspend fun version(): String = getOne("version", VersionInfo.serializer()).version
 
+    // ------------------------------------------------------------------ profile & follows
+
+    suspend fun userSettings(): UserSettings = getOne("user/settings", UserSettings.serializer())
+
+    suspend fun updateSettings(settings: UserSettings): UserSettings =
+        request("PATCH", "user/settings", body = json.encodeToString(UserSettings.serializer(), settings)) {
+            json.decodeFromString(UserSettings.serializer(), it.body.string())
+        }
+
+    /** [base64] is the raw image bytes, base64-encoded without line breaks. */
+    suspend fun setAvatar(base64: String) =
+        send("POST", "user/avatar", json.encodeToString(AvatarBody.serializer(), AvatarBody(base64)))
+
+    suspend fun removeAvatar() = send("DELETE", "user/avatar")
+
+    suspend fun followers(name: String, isMe: Boolean, page: Int, limit: Int) =
+        getList(if (isMe) "user/followers" else "users/$name/followers", User.serializer(), paging(page, limit))
+
+    suspend fun following(name: String, isMe: Boolean, page: Int, limit: Int) =
+        getList(if (isMe) "user/following" else "users/$name/following", User.serializer(), paging(page, limit))
+
+    suspend fun isFollowing(name: String): Boolean =
+        try {
+            request("GET", "user/following/$name") { true }
+        } catch (e: ApiException) {
+            if (e.code == 404) false else throw e
+        }
+
+    suspend fun setFollowing(name: String, follow: Boolean) =
+        send(if (follow) "PUT" else "DELETE", "user/following/$name")
+
     // ------------------------------------------------------------------ repos
 
     suspend fun myRepos(page: Int, limit: Int) = getList("user/repos", Repo.serializer(), paging(page, limit))
@@ -160,19 +221,13 @@ class GiteaApi(private val session: SessionStore) {
     suspend fun repo(owner: String, name: String): Repo = getOne("repos/$owner/$name", Repo.serializer())
 
     suspend fun searchRepos(q: String, page: Int, limit: Int): ListResult<Repo> =
-        request("GET", "repos/search", listOf("q" to q, "sort" to "updated", "order" to "desc") + paging(page, limit)) {
-            ListResult(
-                json.decodeFromString(RepoSearchResult.serializer(), it.body.string()).data,
-                it.header("X-Total-Count")?.toIntOrNull(),
-            )
+        cachedGet("repos/search", listOf("q" to q, "sort" to "updated", "order" to "desc") + paging(page, limit)) { body, total ->
+            ListResult(json.decodeFromString(RepoSearchResult.serializer(), body).data, total)
         }
 
     suspend fun searchUsers(q: String, page: Int, limit: Int): ListResult<User> =
-        request("GET", "users/search", listOf("q" to q) + paging(page, limit)) {
-            ListResult(
-                json.decodeFromString(UserSearchResult.serializer(), it.body.string()).data,
-                it.header("X-Total-Count")?.toIntOrNull(),
-            )
+        cachedGet("users/search", listOf("q" to q) + paging(page, limit)) { body, total ->
+            ListResult(json.decodeFromString(UserSearchResult.serializer(), body).data, total)
         }
 
     suspend fun createRepo(name: String, description: String, private: Boolean): Repo =
@@ -215,12 +270,18 @@ class GiteaApi(private val session: SessionStore) {
     suspend fun listDir(owner: String, name: String, path: String, ref: String?): List<ContentEntry> {
         val query = if (ref.isNullOrBlank()) emptyList() else listOf("ref" to ref)
         val p = if (path.isBlank()) "repos/$owner/$name/contents" else "repos/$owner/$name/contents/$path"
-        return request("GET", p, query) {
-            val text = it.body.string()
+        return cachedGet(p, query) { text, _ ->
             if (text.trimStart().startsWith("[")) json.decodeFromString(ListSerializer(ContentEntry.serializer()), text)
             else listOf(json.decodeFromString(ContentEntry.serializer(), text))
         }
     }
+
+    /** A text file's raw content (cached; used for READMEs). */
+    suspend fun rawText(owner: String, name: String, path: String, ref: String?): String =
+        cachedGet(
+            "repos/$owner/$name/raw/$path",
+            if (ref.isNullOrBlank()) emptyList() else listOf("ref" to ref),
+        ) { body, _ -> body }
 
     suspend fun fileEntry(owner: String, name: String, path: String, ref: String?): ContentEntry =
         getOne(

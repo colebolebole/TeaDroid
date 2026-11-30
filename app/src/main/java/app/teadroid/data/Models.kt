@@ -271,6 +271,20 @@ data class UserSearchResult(val ok: Boolean = true, val data: List<User> = empty
 @Serializable
 data class VersionInfo(val version: String = "")
 
+/** Editable profile fields (`/user/settings`); used for both reading and PATCHing. */
+@Serializable
+data class UserSettings(
+    @SerialName("full_name") val fullName: String = "",
+    val description: String = "",
+    val location: String = "",
+    val website: String = "",
+    @SerialName("hide_email") val hideEmail: Boolean = false,
+    @SerialName("hide_activity") val hideActivity: Boolean = false,
+)
+
+@Serializable
+data class AvatarBody(val image: String)
+
 @Serializable
 data class NotificationCount(val new: Long = 0)
 

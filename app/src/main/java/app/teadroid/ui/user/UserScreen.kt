@@ -16,11 +16,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -46,6 +50,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import androidx.navigation.NavController
 import app.teadroid.data.Graph
 import app.teadroid.data.User
@@ -70,12 +76,34 @@ class UserVM(val name: String, val isMe: Boolean) : ViewModel() {
     val user = Single(viewModelScope) { if (isMe) api.me().also { Graph.session.saveUser(it) } else api.user(name) }
     val repos = Paged(viewModelScope) { p, l -> if (isMe) api.myRepos(p, l) else api.userRepos(name, p, l) }
 
+    /** null until known; only meaningful when viewing someone else. */
+    var following by mutableStateOf<Boolean?>(null)
+        private set
+
     fun ensureLoaded() {
         user.ensureLoaded(); repos.ensureLoaded()
+        if (!isMe && following == null) {
+            viewModelScope.launch { runCatching { following = api.isFollowing(name) } }
+        }
     }
 
     fun refresh() {
         user.load(); repos.refresh()
+    }
+
+    fun toggleFollow() {
+        val target = !(following ?: return)
+        following = target
+        viewModelScope.launch {
+            try {
+                api.setFollowing(name, target)
+                user.load()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                following = !target
+            }
+        }
     }
 }
 
@@ -83,6 +111,9 @@ class UserVM(val name: String, val isMe: Boolean) : ViewModel() {
 fun UserScreen(nav: NavController, name: String, isMe: Boolean) {
     val vm = navViewModel(key = "user:$name:$isMe") { UserVM(name, isMe) }
     LaunchedEffect(Unit) { vm.ensureLoaded() }
+    // Reload after the user edits their own profile.
+    val profileVersion = Graph.session.profileVersion
+    LaunchedEffect(profileVersion) { if (isMe && profileVersion > 0) vm.user.load() }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val listState = rememberLazyListState()
     LoadMoreEffect(listState, vm.repos)
@@ -116,21 +147,34 @@ fun UserScreen(nav: NavController, name: String, isMe: Boolean) {
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 when {
-                    user != null -> item { ProfileHeader(user) }
+                    user != null -> item {
+                        ProfileHeader(
+                            user = user,
+                            following = if (isMe) null else vm.following,
+                            onToggleFollow = vm::toggleFollow,
+                            onFollowers = { nav.navigate(Routes.follows(user.login, "followers")) },
+                            onFollowing = { nav.navigate(Routes.follows(user.login, "following")) },
+                        )
+                    }
                     vm.user.error != null -> item { ErrorState(vm.user.error ?: "", vm.user::load) }
                     else -> item { LoadingBox() }
                 }
                 if (isMe) {
                     item { SectionHeader("Account") }
                     item {
-                        ActionRow(Icons.Outlined.Settings, "Settings", "Appearance, server, about", segmentShape(0, 2)) {
+                        ActionRow(Icons.Outlined.Edit, "Edit profile", "Name, bio, location, website, photo", segmentShape(0, 3)) {
+                            nav.navigate(Routes.EDIT_PROFILE)
+                        }
+                    }
+                    item {
+                        ActionRow(Icons.Outlined.Settings, "Settings", "Appearance, updates, about", segmentShape(1, 3)) {
                             nav.navigate(Routes.SETTINGS)
                         }
                     }
                     item {
                         ActionRow(
                             Icons.AutoMirrored.Outlined.Logout, "Sign out", "Remove this account from the device",
-                            segmentShape(1, 2), destructive = true,
+                            segmentShape(2, 3), destructive = true,
                         ) { confirmSignOut = true }
                     }
                 }
@@ -158,7 +202,13 @@ fun UserScreen(nav: NavController, name: String, isMe: Boolean) {
 }
 
 @Composable
-private fun ProfileHeader(user: User) {
+private fun ProfileHeader(
+    user: User,
+    following: Boolean?,
+    onToggleFollow: () -> Unit,
+    onFollowers: () -> Unit,
+    onFollowing: () -> Unit,
+) {
     Column(
         Modifier.fillMaxWidth().padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -172,6 +222,13 @@ private fun ProfileHeader(user: User) {
         if (user.description.isNotBlank()) {
             Text(user.description, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
         }
+        if (following != null) {
+            if (following) {
+                FilledTonalButton(onClick = onToggleFollow, shapes = ButtonDefaults.shapes()) { Text("Following") }
+            } else {
+                Button(onClick = onToggleFollow, shapes = ButtonDefaults.shapes()) { Text("Follow") }
+            }
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
             if (user.location.isNotBlank()) AssistChip(onClick = {}, label = { Text(user.location) }, leadingIcon = { Icon(Icons.Outlined.LocationOn, null, Modifier.size(18.dp)) })
             if (user.website.isNotBlank()) AssistChip(onClick = {}, label = { Text(user.website.removePrefix("https://").removePrefix("http://")) }, leadingIcon = { Icon(Icons.Outlined.Language, null, Modifier.size(18.dp)) })
@@ -179,20 +236,26 @@ private fun ProfileHeader(user: User) {
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val cs = MaterialTheme.colorScheme
-            Stat("Followers", user.followers, cs.primaryContainer, cs.onPrimaryContainer, Modifier.weight(1f))
-            Stat("Following", user.following, cs.secondaryContainer, cs.onSecondaryContainer, Modifier.weight(1f))
-            Stat("Starred", user.starredRepos, cs.tertiaryContainer, cs.onTertiaryContainer, Modifier.weight(1f))
+            Stat("Followers", user.followers, cs.primaryContainer, cs.onPrimaryContainer, Modifier.weight(1f), onFollowers)
+            Stat("Following", user.following, cs.secondaryContainer, cs.onSecondaryContainer, Modifier.weight(1f), onFollowing)
+            Stat("Starred", user.starredRepos, cs.tertiaryContainer, cs.onTertiaryContainer, Modifier.weight(1f), null)
         }
     }
 }
 
 @Composable
-private fun Stat(label: String, value: Int, container: Color, content: Color, modifier: Modifier) {
-    Surface(modifier, shape = RoundedCornerShape(24.dp), color = container, contentColor = content) {
+private fun Stat(label: String, value: Int, container: Color, content: Color, modifier: Modifier, onClick: (() -> Unit)?) {
+    val shape = RoundedCornerShape(24.dp)
+    val body: @Composable () -> Unit = {
         Column(Modifier.padding(vertical = 14.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(value.toString(), style = MaterialTheme.typography.titleLargeEmphasized, fontWeight = FontWeight.Bold)
             Text(label, style = MaterialTheme.typography.labelMedium)
         }
+    }
+    if (onClick != null) {
+        Surface(onClick = onClick, modifier = modifier, shape = shape, color = container, contentColor = content) { body() }
+    } else {
+        Surface(modifier = modifier, shape = shape, color = container, contentColor = content) { body() }
     }
 }
 

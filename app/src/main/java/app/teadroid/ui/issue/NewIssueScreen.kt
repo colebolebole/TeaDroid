@@ -55,7 +55,7 @@ class NewIssueVM(h: SavedStateHandle) : ViewModel() {
     val labels = Single(viewModelScope) { api.labels(owner, repo) }
 
     init {
-        labels.load()
+        labels.start()
     }
 
     fun submit(onCreated: (Int) -> Unit) {

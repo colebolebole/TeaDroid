@@ -94,7 +94,7 @@ class FileVM(h: SavedStateHandle) : ViewModel() {
     }
 
     init {
-        file.load()
+        file.start()
     }
 }
 

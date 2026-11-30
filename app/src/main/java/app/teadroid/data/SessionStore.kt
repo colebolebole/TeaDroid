@@ -17,6 +17,8 @@ import javax.crypto.spec.GCMParameterSpec
 object Graph {
     lateinit var session: SessionStore
     lateinit var api: GiteaApi
+    lateinit var updater: Updater
+    lateinit var application: android.app.Application
 }
 
 
@@ -48,6 +50,14 @@ class SessionStore(context: Context) {
 
     var dynamicColor by mutableStateOf(prefs.getBoolean("dynamic", true))
         private set
+
+    /** Bumped whenever the signed-in user edits their profile, so open screens can reload it. */
+    var profileVersion by mutableStateOf(0)
+        private set
+
+    fun profileChanged() {
+        profileVersion++
+    }
 
     val isLoggedIn: Boolean get() = token.isNotBlank()
 

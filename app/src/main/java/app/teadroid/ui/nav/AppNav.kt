@@ -31,6 +31,8 @@ import app.teadroid.ui.repo.FileScreen
 import app.teadroid.ui.repo.RepoScreen
 import app.teadroid.ui.search.SearchScreen
 import app.teadroid.ui.settings.SettingsScreen
+import app.teadroid.ui.user.EditProfileScreen
+import app.teadroid.ui.user.FollowsScreen
 import app.teadroid.ui.user.UserScreen
 
 object Routes {
@@ -38,6 +40,8 @@ object Routes {
     const val MAIN = "main"
     const val SEARCH = "search"
     const val SETTINGS = "settings"
+    const val EDIT_PROFILE = "editprofile"
+    const val FOLLOWS = "follows?name={name}&kind={kind}"
 
     const val REPO = "repo?owner={owner}&repo={repo}"
     const val FILE = "file?owner={owner}&repo={repo}&ref={ref}&path={path}"
@@ -61,6 +65,7 @@ object Routes {
 
     fun newIssue(owner: String, repo: String) = "newissue?owner=${e(owner)}&repo=${e(repo)}"
     fun user(name: String) = "user?name=${e(name)}"
+    fun follows(name: String, kind: String) = "follows?name=${e(name)}&kind=$kind"
 }
 
 private fun strArg(name: String) = navArgument(name) { type = NavType.StringType; defaultValue = "" }
@@ -113,6 +118,8 @@ fun AppNav() {
                 UserScreen(nav, name = entry.arguments?.getString("name").orEmpty(), isMe = false)
             }
             composable(Routes.SEARCH) { SearchScreen(nav) }
+            composable(Routes.EDIT_PROFILE) { EditProfileScreen(nav) }
+            composable(Routes.FOLLOWS, listOf(strArg("name"), strArg("kind"))) { FollowsScreen(nav) }
             composable(Routes.SETTINGS) { SettingsScreen(nav) }
         }
     }
@@ -120,5 +127,6 @@ fun AppNav() {
 
 fun NavController.signOutToLogin() {
     Graph.session.signOut()
+    Graph.api.clearCache()
     navigate(Routes.LOGIN) { popUpTo(0) { inclusive = true } }
 }

@@ -14,8 +14,8 @@ android {
         applicationId = "app.teadroid"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.1.2-alpha"
+        versionCode = 4
+        versionName = "0.1.3-alpha"
     }
 
     buildTypes {
@@ -82,4 +82,6 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(libs.coil.svg)
+
+    testImplementation("junit:junit:4.13.2")
 }

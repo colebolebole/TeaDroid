@@ -90,7 +90,7 @@ class IssueVM(h: SavedStateHandle) : ViewModel() {
     var message by mutableStateOf<String?>(null)
 
     init {
-        bundle.load()
+        bundle.start()
     }
 
     private fun act(success: String? = null, block: suspend () -> Unit) {

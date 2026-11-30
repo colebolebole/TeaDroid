@@ -115,6 +115,9 @@ fun SettingsScreen(nav: NavController) {
                 )
             }
 
+            SectionHeader("Updates")
+            UpdateSection()
+
             SectionHeader("About")
             SegmentCard(shape = segmentShape(0, 1)) {
                 Text("TeaDroid", style = MaterialTheme.typography.titleMedium)

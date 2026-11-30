@@ -87,16 +87,15 @@ class HomeVM : ViewModel() {
 
     val repos = Single(viewModelScope) { api.myRepos(1, 50) }
     val assigned = Single(viewModelScope) { api.searchIssues("issues", "open", "assigned", 1, 1).total ?: 0 }
-    val reviews = Single(viewModelScope) { api.searchIssues("pulls", "open", "review_requested", 1, 1).total ?: 0 }
     val unread = Single(viewModelScope) { api.unreadCount() }
     val feed = Paged(viewModelScope) { page, limit -> api.feeds(Graph.session.username, page, limit) }
 
     fun ensureLoaded() {
-        repos.ensureLoaded(); assigned.ensureLoaded(); reviews.ensureLoaded(); unread.ensureLoaded(); feed.ensureLoaded()
+        repos.ensureLoaded(); assigned.ensureLoaded(); unread.ensureLoaded(); feed.ensureLoaded()
     }
 
     fun refresh() {
-        repos.load(); assigned.load(); reviews.load(); unread.load(); feed.refresh()
+        repos.load(); assigned.load(); unread.load(); feed.refresh()
     }
 
     val recentRepos: List<Repo>
